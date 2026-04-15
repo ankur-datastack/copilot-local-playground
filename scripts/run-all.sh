@@ -42,6 +42,14 @@ start "github-models"  "$ROOT/backend-github-models"  npm start
 start "frontend"       "$ROOT/frontend"               node server.js 3000
 
 sleep 1
+
+# Wait up to ~8 s for the frontend to respond so the browser doesn't land on
+# "can't reach 127.0.0.1:3000" if the port is slow to open.
+for i in 1 2 3 4 5 6 7 8; do
+  if curl -sf http://127.0.0.1:3000/ -o /dev/null 2>&1; then break; fi
+  sleep 1
+done
+
 cat <<EOF
 
 All started. Logs: $LOG_DIR/<name>.log
@@ -52,6 +60,15 @@ All started. Logs: $LOG_DIR/<name>.log
   GitHub Models:    http://127.0.0.1:3133
 
 Press Ctrl+C to stop everything.
+
+Opening browser…
 EOF
+
+# Best-effort browser open; non-fatal if this fails.
+if command -v open >/dev/null 2>&1; then
+  open "http://127.0.0.1:3000" >/dev/null 2>&1 || true
+elif command -v xdg-open >/dev/null 2>&1; then
+  xdg-open "http://127.0.0.1:3000" >/dev/null 2>&1 || true
+fi
 
 wait

@@ -1,6 +1,9 @@
 import 'dotenv/config';
 import express from 'express';
+import path from 'node:path';
 import { CopilotClient } from './copilotClient.js';
+import { runCopilotAgent, KNOWN_TOOL_NAMES } from './agent.js';
+import { READ_ONLY_TOOLS } from './tools.js';
 
 const PORT = Number(process.env.PORT || 3132);
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || '*';
@@ -45,7 +48,61 @@ app.get('/health', async (_req, res) => {
   } catch (err) {
     tokenError = String(err.message || err);
   }
-  res.json({ ok: tokenOk, backend: 'copilot-direct', port: PORT, tokenError });
+  res.json({
+    ok: tokenOk,
+    backend: 'copilot-direct',
+    port: PORT,
+    tokenError,
+    capabilities: { chat: true, agent: true, tools: KNOWN_TOOL_NAMES },
+  });
+});
+
+app.get('/agent/tools', (_req, res) => {
+  res.json({ tools: KNOWN_TOOL_NAMES, readOnly: READ_ONLY_TOOLS });
+});
+
+app.post('/agent', async (req, res) => {
+  const { messages, model, workspace, allowedTools, maxSteps } = req.body || {};
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return res.status(400).json({ error: 'missing_messages' });
+  }
+  if (typeof workspace !== 'string' || !workspace) {
+    return res.status(400).json({ error: 'missing_workspace' });
+  }
+  const wsAbs = path.resolve(workspace);
+  const allowed = Array.isArray(allowedTools) && allowedTools.length
+    ? allowedTools.filter((t) => KNOWN_TOOL_NAMES.includes(t))
+    : READ_ONLY_TOOLS;
+
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
+  const emit = (event) => { try { res.write(`data: ${JSON.stringify(event)}\n\n`); } catch { /* gone */ } };
+
+  emit({ type: 'run_start', workspace: wsAbs, allowedTools: allowed, model: model || 'gpt-4o' });
+
+  try {
+    await runCopilotAgent({
+      client,
+      model: model || 'gpt-4o',
+      messages,
+      workspace: wsAbs,
+      allowedTools: allowed,
+      maxSteps: Number.isFinite(maxSteps) ? Math.min(maxSteps, 20) : 8,
+      emit,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    emit({ type: 'error', message: String(err.message || err) });
+  } finally {
+    res.write('data: [DONE]\n\n');
+    res.end();
+  }
 });
 
 app.post('/chat', async (req, res) => {

@@ -1,9 +1,9 @@
 import { store, newConversationId, titleFromFirstUserMessage, formatRelativeTime } from './store.js';
 
 const BACKENDS = {
-  vscode: { label: 'VS Code Extension', base: 'http://127.0.0.1:3131', supportsModels: true,  supportsAuthHeader: false },
-  direct: { label: 'Direct Copilot API', base: 'http://127.0.0.1:3132', supportsModels: false, supportsAuthHeader: false },
-  models: { label: 'GitHub Models',      base: 'http://127.0.0.1:3133', supportsModels: true,  supportsAuthHeader: true  },
+  vscode: { label: 'VS Code Extension', base: 'http://127.0.0.1:3131', supportsModels: true,  supportsAuthHeader: false, supportsAgent: true  },
+  direct: { label: 'Direct Copilot API', base: 'http://127.0.0.1:3132', supportsModels: false, supportsAuthHeader: false, supportsAgent: true  },
+  models: { label: 'GitHub Models',      base: 'http://127.0.0.1:3133', supportsModels: true,  supportsAuthHeader: true,  supportsAgent: true  },
 };
 
 const DEFAULT_MODELS = {
@@ -546,8 +546,16 @@ async function sendAgent() {
   let meta = {};
   const startedAt = performance.now();
 
+  const cfg = BACKENDS[state.backend];
+  if (!cfg.supportsAgent) {
+    els.status.textContent = `${cfg.label} does not support agent mode.`;
+    state.inFlight = null;
+    els.send.textContent = 'Send';
+    return;
+  }
+
   try {
-    const r = await fetch(`${BACKENDS.models.base}/agent`, {
+    const r = await fetch(`${cfg.base}/agent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...authHeader() },
       body: JSON.stringify({
@@ -559,7 +567,7 @@ async function sendAgent() {
       }),
       signal: controller.signal,
     });
-    if (!r.ok) throw new Error(humanizeError(r.status, await r.text(), BACKENDS.models, state.model));
+    if (!r.ok) throw new Error(humanizeError(r.status, await r.text(), cfg, state.model));
 
     const reader = r.body.getReader();
     const decoder = new TextDecoder();
@@ -640,11 +648,6 @@ function dispatchSend() {
 function applyMode() {
   state.mode = els.mode.value;
   els.agentBar.hidden = state.mode !== 'agent';
-  if (state.mode === 'agent' && state.backend !== 'models') {
-    els.backend.value = 'models';
-    state.backend = 'models';
-    loadModels().then(healthCheck);
-  }
 }
 
 function clearChat() {
@@ -695,4 +698,56 @@ els.modal.addEventListener('click', (e) => { if (e.target === els.modal) closeAu
   await refreshUser();
   healthCheck();
   setInterval(healthCheck, 15000);
+
+  // First-visit UX: if there's no stored token AND the currently selected
+  // backend actually needs one, auto-open the sign-in modal so the user
+  // doesn't have to hunt for the button.
+  const needsAuth = BACKENDS[state.backend].supportsAuthHeader && !store.getToken();
+  if (needsAuth) {
+    // If the backend has a Device Flow client_id configured, try to start it
+    // automatically; otherwise, just reveal the PAT modal.
+    openAuthModal();
+    try {
+      const probe = await fetch(`${BACKENDS.models.base}/auth/device/start`, { method: 'POST' });
+      if (probe.ok) {
+        // Device Flow is configured — the probe already consumed one attempt,
+        // so render the response and resume polling with it.
+        const json = await probe.json();
+        els.deviceStatus.innerHTML = `
+          Open <a href="${json.verification_uri}" target="_blank" rel="noreferrer">${json.verification_uri}</a>
+          and enter <code>${escapeHtml(json.user_code)}</code>.<br />
+          Waiting for GitHub…`;
+        els.deviceStart.textContent = 'Retry device flow';
+        // Hand off to the existing polling helper using the same device_code.
+        resumeDevicePolling(json);
+      }
+    } catch { /* backend not up yet — modal is still open for manual PAT */ }
+  }
 })();
+
+function resumeDevicePolling(json) {
+  if (devicePollTimer) clearInterval(devicePollTimer);
+  devicePollTimer = setInterval(async () => {
+    try {
+      const pr = await fetch(`${BACKENDS.models.base}/auth/device/poll`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device_code: json.device_code }),
+      });
+      const pj = await pr.json();
+      if (pj.access_token) {
+        clearInterval(devicePollTimer);
+        devicePollTimer = null;
+        store.setToken(pj.access_token);
+        await refreshUser();
+        closeAuthModal();
+        healthCheck();
+        loadModels();
+      } else if (pj.error && pj.error !== 'authorization_pending' && pj.error !== 'slow_down') {
+        clearInterval(devicePollTimer);
+        devicePollTimer = null;
+        els.deviceStatus.textContent = `Device flow failed: ${pj.error}`;
+      }
+    } catch { /* keep polling */ }
+  }, (json.interval || 5) * 1000);
+}

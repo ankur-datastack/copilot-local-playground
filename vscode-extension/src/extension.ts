@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as http from 'http';
 import { AddressInfo } from 'net';
+import { runVSCodeAgent, KNOWN_TOOL_NAMES, READ_ONLY_TOOLS } from './agent';
 
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -200,6 +201,96 @@ async function handleChat(
   }
 }
 
+interface AgentRequest {
+  messages: ChatMessage[];
+  model?: string;
+  workspace?: string;
+  allowedTools?: string[];
+  maxSteps?: number;
+}
+
+async function handleAgent(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  allowedOrigin: string,
+  defaultModel: string,
+): Promise<void> {
+  writeCors(res, allowedOrigin);
+
+  let body: AgentRequest;
+  try {
+    body = await readJsonBody<AgentRequest>(req);
+  } catch (err) {
+    res.statusCode = 400;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ error: 'invalid_json', message: String(err) }));
+    return;
+  }
+  if (!body || !Array.isArray(body.messages) || body.messages.length === 0) {
+    res.statusCode = 400;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ error: 'missing_messages' }));
+    return;
+  }
+  if (typeof body.workspace !== 'string' || !body.workspace) {
+    res.statusCode = 400;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ error: 'missing_workspace' }));
+    return;
+  }
+
+  const model = await selectModel(body.model ?? defaultModel);
+  if (!model) {
+    res.statusCode = 503;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({
+      error: 'no_model_available',
+      message: 'vscode.lm.selectChatModels returned no models. Install Copilot Chat and sign in.',
+    }));
+    return;
+  }
+
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const cts = new vscode.CancellationTokenSource();
+  req.on('close', () => cts.cancel());
+  const emit = (event: Record<string, unknown>) => {
+    try { res.write(`data: ${JSON.stringify(event)}\n\n`); } catch { /* client gone */ }
+  };
+
+  const allowed = Array.isArray(body.allowedTools) && body.allowedTools.length
+    ? body.allowedTools.filter((t) => KNOWN_TOOL_NAMES.includes(t))
+    : READ_ONLY_TOOLS;
+
+  emit({
+    type: 'run_start',
+    workspace: body.workspace,
+    allowedTools: allowed,
+    model: { id: model.id, family: model.family, vendor: model.vendor },
+  });
+
+  try {
+    await runVSCodeAgent({
+      model,
+      messages: body.messages,
+      workspace: body.workspace,
+      allowedTools: allowed,
+      maxSteps: body.maxSteps ?? 8,
+      emit,
+      token: cts.token,
+    });
+  } catch (err) {
+    emit({ type: 'error', message: String(err instanceof Error ? err.message : err) });
+  } finally {
+    res.write('data: [DONE]\n\n');
+    res.end();
+  }
+}
+
 async function handleModels(res: http.ServerResponse, allowedOrigin: string): Promise<void> {
   writeCors(res, allowedOrigin);
   try {
@@ -253,6 +344,16 @@ function startServer(context: vscode.ExtensionContext): Promise<void> {
         }
         if (url.pathname === '/chat' && req.method === 'POST') {
           await handleChat(req, res, allowedOrigin, defaultModel);
+          return;
+        }
+        if (url.pathname === '/agent/tools' && req.method === 'GET') {
+          writeCors(res, allowedOrigin);
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ tools: KNOWN_TOOL_NAMES, readOnly: READ_ONLY_TOOLS }));
+          return;
+        }
+        if (url.pathname === '/agent' && req.method === 'POST') {
+          await handleAgent(req, res, allowedOrigin, defaultModel);
           return;
         }
         writeCors(res, allowedOrigin);

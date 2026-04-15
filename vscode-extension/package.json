@@ -1,0 +1,61 @@
+{
+  "name": "copilot-local-bridge",
+  "displayName": "Copilot Local Bridge",
+  "description": "Exposes a local HTTP endpoint that proxies requests to the VS Code Language Model API (GitHub Copilot).",
+  "version": "0.1.0",
+  "publisher": "copilot-local",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "copilotLocalBridge.start",
+        "title": "Copilot Local Bridge: Start Server"
+      },
+      {
+        "command": "copilotLocalBridge.stop",
+        "title": "Copilot Local Bridge: Stop Server"
+      },
+      {
+        "command": "copilotLocalBridge.status",
+        "title": "Copilot Local Bridge: Show Status"
+      }
+    ],
+    "configuration": {
+      "title": "Copilot Local Bridge",
+      "properties": {
+        "copilotLocalBridge.port": {
+          "type": "number",
+          "default": 3131,
+          "description": "Port for the local HTTP bridge."
+        },
+        "copilotLocalBridge.allowedOrigin": {
+          "type": "string",
+          "default": "*",
+          "description": "CORS Access-Control-Allow-Origin value."
+        },
+        "copilotLocalBridge.defaultModel": {
+          "type": "string",
+          "default": "gpt-4o",
+          "description": "Default Copilot model family to request when the client doesn't specify one."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package --allow-missing-repository --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^2.24.0",
+    "typescript": "^5.4.0"
+  }
+}

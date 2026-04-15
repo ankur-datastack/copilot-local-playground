@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Copilot Local Playground</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="title">
+        <button id="toggle-sidebar" type="button" class="icon-btn" title="Toggle sidebar">☰</button>
+        <span class="logo">✶</span>
+        <h1>Copilot Local Playground</h1>
+      </div>
+      <div class="controls">
+        <label>
+          Mode
+          <select id="mode">
+            <option value="chat">Chat</option>
+            <option value="agent">Agent</option>
+          </select>
+        </label>
+        <label>
+          Backend
+          <select id="backend">
+            <option value="vscode">VS Code Extension (3131)</option>
+            <option value="direct">Direct Copilot API (3132)</option>
+            <option value="models" selected>GitHub Models (3133)</option>
+          </select>
+        </label>
+        <label>
+          Model
+          <select id="model"></select>
+        </label>
+        <button id="refresh-models" type="button" title="Refresh models">↻</button>
+        <span id="health" class="pill">checking…</span>
+        <button id="signin" type="button" class="signin">Sign in</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-head">
+          <button id="new-chat" type="button" class="primary">+ New chat</button>
+        </div>
+        <ul id="conv-list" class="conv-list"></ul>
+        <div class="sidebar-foot" id="user-foot"></div>
+      </aside>
+
+      <div class="main-col">
+        <section id="agent-bar" class="agent-bar" hidden>
+          <label class="grow">
+            Workspace
+            <input id="workspace" type="text" placeholder="/absolute/path/to/project" />
+          </label>
+          <label>
+            Max steps
+            <input id="max-steps" type="number" min="1" max="20" value="8" />
+          </label>
+          <fieldset class="tools">
+            <legend>Allowed tools</legend>
+            <label><input type="checkbox" value="list_dir" checked> list_dir</label>
+            <label><input type="checkbox" value="read_file" checked> read_file</label>
+            <label><input type="checkbox" value="search_code" checked> search_code</label>
+            <label class="danger"><input type="checkbox" value="write_file"> write_file</label>
+            <label class="danger"><input type="checkbox" value="run_shell"> run_shell</label>
+          </fieldset>
+        </section>
+
+        <main id="chat" class="chat" aria-live="polite"></main>
+
+        <footer class="composer">
+          <textarea
+            id="input"
+            placeholder="Ask Copilot anything — Shift+Enter for newline, Enter to send."
+            rows="3"
+          ></textarea>
+          <div class="actions">
+            <button id="clear" type="button">Clear</button>
+            <button id="send" type="button">Send</button>
+          </div>
+          <div id="status" class="status"></div>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Sign-in modal -->
+    <div id="auth-modal" class="modal" hidden>
+      <div class="modal-card">
+        <h2>Sign in with a GitHub PAT</h2>
+        <p class="muted">
+          Paste a GitHub Personal Access Token. It's stored only in this browser (localStorage)
+          and sent to the local backend as <code>Authorization: Bearer …</code>.
+        </p>
+        <p class="muted small">
+          Needed scopes: <code>models:read</code> (fine-grained) <em>or</em> any classic token from
+          a GitHub account that has access to GitHub Models.
+          <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">Create a fine-grained token →</a>
+        </p>
+        <input id="pat-input" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off" />
+        <div id="auth-error" class="auth-error" hidden></div>
+        <div class="modal-actions">
+          <button id="auth-cancel" type="button">Cancel</button>
+          <button id="auth-save" type="button" class="primary">Validate &amp; save</button>
+        </div>
+        <div id="device-flow" class="device-flow" hidden>
+          <hr />
+          <p class="small muted">Or use GitHub device flow (requires a configured OAuth App client_id in the backend):</p>
+          <button id="device-start" type="button">Sign in via Device Flow</button>
+          <div id="device-status" class="small muted"></div>
+        </div>
+      </div>
+    </div>
+
+    <script src="./app.js" type="module"></script>
+  </body>
+</html>
